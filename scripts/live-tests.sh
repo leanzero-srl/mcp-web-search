@@ -104,6 +104,10 @@ json.dump(out, open(tmp, "w"), indent=1)
 os.replace(tmp, e["RESULT"])
 print(f"== result: {'OK' if out['ok'] else 'FAILED'} -> {e['RESULT']}")
 PY
+  # the next run overwrites log and result: a failed run keeps its own pair, so the cause can still be read later
+  if ! /usr/bin/python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("ok") else 1)' "$RESULT"; then
+    cp "$RESULT" "$STATE_DIR/websearch-livetests-last-failed.json"; cp "$LOG" "$STATE_DIR/websearch-livetests-last-failed.log"
+  fi
 }
 
 fail() { echo "live-tests: FAILED at stage $STAGE"; write_result "${1:-1}" "$STAGE"; exit "${1:-1}"; }
