@@ -78,5 +78,8 @@
     "tsx": "^4.7.0",
     "typescript": "^5.8.3",
     "vitest": "^4.1.2"
+  },
+  "overrides": {
+    "parse5": "^8.1.1"
   }
 }
