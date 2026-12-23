@@ -1,4 +1,4 @@
-import { acquirePage } from './browser-watchdog.js';
+import { acquirePage, BrowserSetupTimeoutError } from './browser-watchdog.js';
 import axios from 'axios';
 import * as cheerio from 'cheerio';
 import pLimit from 'p-limit';
@@ -112,8 +112,40 @@ export function extractVisibleText(html: string, selector: string): string {
   let $content = $(selector).first();
   if ($content.length === 0) $content = $('body').first();
   if ($content.length === 0) return '';
-  $content.find('script, style, noscript, template, svg').remove();
+  const find = scopedFind($, $content);
+  removeAll(find('script, style, noscript, template, svg'));
   return $content.text().trim();
+}
+
+type Selection = cheerio.Cheerio;
+/** The tree links @types/cheerio leaves out or marks as never null. */
+interface TreeNode { parent: TreeNode | null; prev: TreeNode | null; next: TreeNode | null; children: TreeNode[] }
+
+/**
+ * `$target.find(sel)`, without its cost on a flat page. cheerio hands every child
+ * of the target to domutils' removeSubsets, which compares each child with all the
+ * others: 40,000 paragraphs under <body> took 1.9 s PER find(), and parsing runs on
+ * the server's only thread. Searching from a wrapper gives it one node to compare.
+ */
+export function scopedFind($: cheerio.Root, $target: Selection): (selector: string) => Selection {
+  const $root = $('<div></div>').append($target);
+  return (selector: string) => $root.find(selector).not($target);
+}
+
+/** `$nodes.remove()` in one pass per parent (cheerio splices the child list once per node). */
+export function removeAll($nodes: Selection): void {
+  const nodes = $nodes.toArray() as unknown as TreeNode[];
+  const doomed = new Set(nodes);
+  for (const parent of new Set(nodes.map(node => node.parent))) {
+    if (!parent) continue;
+    const kept = parent.children.filter(child => !doomed.has(child));
+    kept.forEach((child, i) => {
+      child.prev = kept[i - 1] ?? null;
+      child.next = kept[i + 1] ?? null;
+    });
+    parent.children = kept;
+  }
+  for (const node of nodes) node.parent = node.prev = node.next = null;
 }
 
 export class EnhancedContentExtractor {
@@ -184,6 +216,8 @@ export class EnhancedContentExtractor {
     }
 
     let content = '';
+    // A page that loaded fine but is short (example.com is 156 characters).
+    let shortStaticContent = '';
 
     // First, try with regular HTTP client (faster)
     try {
@@ -193,6 +227,7 @@ export class EnhancedContentExtractor {
       // Validate content quality
       const qualityResult = scoreContentQuality(content);
       if (!qualityResult.isValid) {
+        shortStaticContent = content;
         throw new Error(`Low quality content detected (score: ${qualityResult.score}, length: ${qualityResult.content.length})`);
       }
     } catch (error) {
@@ -223,7 +258,14 @@ export class EnhancedContentExtractor {
             sessionRateLimiter.record404(options.sessionId, 'enhanced-content-extractor');
           }
 
-          throw new Error(`Both axios and browser extraction failed for ${url}`);
+          // The page itself answered; only our browser could not start. Its text is
+          // the honest answer, a failure would blame the page for our browser.
+          if (shortStaticContent && browserError instanceof BrowserSetupTimeoutError) {
+            console.error(`[EnhancedContentExtractor] Browser unavailable, returning the ${shortStaticContent.length} characters the page served for: ${url}`);
+            content = shortStaticContent;
+          } else {
+            throw new Error(`Both axios and browser extraction failed for ${url}`);
+          }
         }
       } else {
         throw error;
@@ -654,26 +696,27 @@ export class EnhancedContentExtractor {
       
       // If we can't find a specific content area, we'll fallback to body, 
       // but we'll still clean it up.
-      const target = $contentArea.length > 0 ? $contentArea : $('body');
+      const target = $contentArea.length > 0 ? $contentArea : $('body').first();
+      const find = scopedFind($, target);
 
       // 2. Remove non-content elements within the target area
-      target.find('script, style, noscript, iframe, img, video, audio, canvas, svg, object, embed, applet, form, input, textarea, select, button, label, fieldset, legend, optgroup, option').remove();
+      removeAll(find('script, style, noscript, iframe, img, video, audio, canvas, svg, object, embed, applet, form, input, textarea, select, button, label, fieldset, legend, optgroup, option'));
       
       // 3. Remove structural noise (nav, header, footer, etc.)
-      target.find('nav, header, footer, .nav, .header, .footer, .sidebar, .menu, .breadcrumb, aside, .ad, .advertisement, .ads, .advertisement-container, .social-share, .share-buttons, .comments, .comment-section, .related-posts, .recommendations, .newsletter-signup, .cookie-notice, .privacy-notice, .terms-notice, .disclaimer, .legal, .copyright, .meta, .metadata, .author-info, .publish-date, .tags, .categories, .navigation, .pagination, .search-box, .search-form, .login-form, .signup-form, .newsletter, .popup, .modal, .overlay, .tooltip, .toolbar, .ribbon, .banner, .promo, .sponsored, .affiliate, .tracking, .analytics, .pixel, .beacon').remove();
+      removeAll(find('nav, header, footer, .nav, .header, .footer, .sidebar, .menu, .breadcrumb, aside, .ad, .advertisement, .ads, .advertisement-container, .social-share, .share-buttons, .comments, .comment-section, .related-posts, .recommendations, .newsletter-signup, .cookie-notice, .privacy-notice, .terms-notice, .disclaimer, .legal, .copyright, .meta, .metadata, .author-info, .publish-date, .tags, .categories, .navigation, .pagination, .search-box, .search-form, .login-form, .signup-form, .newsletter, .popup, .modal, .overlay, .tooltip, .toolbar, .ribbon, .banner, .promo, .sponsored, .affiliate, .tracking, .analytics, .pixel, .beacon'));
       
       // 4. Remove common ad/tracking classes/IDs
-      target.find('[class*="ad"], [class*="ads"], [class*="advertisement"], [class*="tracking"], [class*="analytics"], [class*="pixel"], [class*="beacon"], [class*="sponsored"], [class*="affiliate"], [class*="promo"], [class*="banner"], [class*="popup"], [class*="modal"], [class*="overlay"], [class*="tooltip"], [class*="toolbar"], [class*="ribbon"]').remove();
-      target.find('[id*="ad"], [id*="ads"], [id*="advertisement"], [id*="tracking"], [id*="analytics"], [id*="pixel"], [id*="beacon"], [id*="sponsored"], [id*="affiliate"], [id*="promo"], [id*="banner"], [id*="popup"], [id*="modal"], [id*="overlay"], [id*="sidebar"], [id*="navigation"], [id*="menu"], [id*="footer"], [id*="header"]').remove();
+      removeAll(find('[class*="ad"], [class*="ads"], [class*="advertisement"], [class*="tracking"], [class*="analytics"], [class*="pixel"], [class*="beacon"], [class*="sponsored"], [class*="affiliate"], [class*="promo"], [class*="banner"], [class*="popup"], [class*="modal"], [class*="overlay"], [class*="tooltip"], [class*="toolbar"], [class*="ribbon"]'));
+      removeAll(find('[id*="ad"], [id*="ads"], [id*="advertisement"], [id*="tracking"], [id*="analytics"], [id*="pixel"], [id*="beacon"], [id*="sponsored"], [id*="affiliate"], [id*="promo"], [id*="banner"], [id*="popup"], [id*="modal"], [id*="overlay"], [id*="sidebar"], [id*="navigation"], [id*="menu"], [id*="footer"], [id*="header"]'));
       
       // 5. Remove image-related elements
-      target.find('picture, source, figure, figcaption, .image, .img, .photo, .picture, .media, .gallery, .slideshow, .carousel').remove();
+      removeAll(find('picture, source, figure, figcaption, .image, .img, .photo, .picture, .media, .gallery, .slideshow, .carousel'));
       
       // 6. Extract text with structural cues
       // We'll manually build a simplified markdown-like text to preserve some structure
       let extractedText = '';
       
-       target.find('h1, h2, h3, h4, h5, h6, p, li, a').each((_, el) => {
+       find('h1, h2, h3, h4, h5, h6, p, li, a').each((_, el) => {
          const $el = $(el);
          const tag = (el as any).tagName.toLowerCase();
          const text = $el.text().trim();
