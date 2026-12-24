@@ -3,7 +3,7 @@
  */
 
 import axios from 'axios';
-import * as cheerio from 'cheerio';
+import { loadHtml } from './html-parse.js';
 import http from 'http';
 import https from 'https';
 import dns from 'dns/promises';
@@ -361,7 +361,7 @@ export async function fetchSitemapUrls(baseUrl: string): Promise<string[]> {
         ...getAxiosHttpAgentConfig(),
       });
 
-      const $ = cheerio.load(response.data, { xmlMode: true });
+      const $ = loadHtml(response.data, { xmlMode: true });
       const locs: string[] = [];
       
       $('loc').each((_, el) => {

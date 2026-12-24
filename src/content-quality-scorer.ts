@@ -1,4 +1,4 @@
-import * as cheerio from 'cheerio';
+import { loadHtml } from './html-parse.js';
 
 // Content quality result interface
 export interface ContentQualityResult {
@@ -26,7 +26,7 @@ const DEFAULT_CONFIG: QualityAssessmentConfig = {
  * Scans HTML and dynamically selects the best content selector for a page
  */
 export function getBestContentSelector(html: string): string {
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   
   // Priority selectors for main content (in order of preference)
   const contentSelectors = [

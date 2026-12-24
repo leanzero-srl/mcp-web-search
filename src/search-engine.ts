@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { createHash } from 'node:crypto';
-import * as cheerio from 'cheerio';
+import { loadHtml } from './html-parse.js';
 import { SearchOptions, SearchResult, SearchResultWithMetadata } from './types.js';
 import { generateTimestamp, sanitizeQuery, getAxiosHttpAgentConfig } from './utils.js';
 import { RateLimiter } from './rate-limiter.js';
@@ -803,7 +803,7 @@ export class SearchEngine {
    private parseBraveResults(html: string, maxResults: number): SearchResult[] {
      console.log(`[SearchEngine] Parsing Brave HTML with length: ${html.length}`);
      
-     const $ = cheerio.load(html);
+     const $ = loadHtml(html);
      const results: SearchResult[] = [];
      const timestamp = generateTimestamp();
 
@@ -906,7 +906,7 @@ export class SearchEngine {
   private parseBingResults(html: string, maxResults: number): SearchResult[] {
     console.error(`[SearchEngine] BING: Parsing HTML with length: ${html.length}`);
     
-    const $ = cheerio.load(html);
+    const $ = loadHtml(html);
     const results: SearchResult[] = [];
     const timestamp = generateTimestamp();
 
@@ -1044,7 +1044,7 @@ export class SearchEngine {
   private parseDuckDuckGoResults(html: string, maxResults: number): SearchResult[] {
     console.log(`[SearchEngine] Parsing DuckDuckGo HTML with length: ${html.length}`);
     
-    const $ = cheerio.load(html);
+    const $ = loadHtml(html);
     const results: SearchResult[] = [];
     const timestamp = generateTimestamp();
 

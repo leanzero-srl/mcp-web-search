@@ -1,6 +1,7 @@
 import { acquirePage, BrowserSetupTimeoutError } from './browser-watchdog.js';
 import axios from 'axios';
 import * as cheerio from 'cheerio';
+import { loadHtml, setChildren, type TreeNode } from './html-parse.js';
 import pLimit from 'p-limit';
 import { ContentExtractionOptions, SearchResult, ResearchDigest } from './types.js';
 import { cleanText, getContentPreview, generateTimestamp, isPdfUrl, getAxiosHttpAgentConfig, safeFetchUrl, SSRF_BLOCK_MARKER } from './utils.js';
@@ -108,7 +109,7 @@ async function extractRawGitHubContent(url: string): Promise<string | null> {
  * Exported for tests/unit/extract-visible-text.test.ts.
  */
 export function extractVisibleText(html: string, selector: string): string {
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   let $content = $(selector).first();
   if ($content.length === 0) $content = $('body').first();
   if ($content.length === 0) return '';
@@ -118,8 +119,6 @@ export function extractVisibleText(html: string, selector: string): string {
 }
 
 type Selection = cheerio.Cheerio;
-/** The tree links @types/cheerio leaves out or marks as never null. */
-interface TreeNode { parent: TreeNode | null; prev: TreeNode | null; next: TreeNode | null; children: TreeNode[] }
 
 /**
  * `$target.find(sel)`, without its cost on a flat page. cheerio hands every child
@@ -137,13 +136,7 @@ export function removeAll($nodes: Selection): void {
   const nodes = $nodes.toArray() as unknown as TreeNode[];
   const doomed = new Set(nodes);
   for (const parent of new Set(nodes.map(node => node.parent))) {
-    if (!parent) continue;
-    const kept = parent.children.filter(child => !doomed.has(child));
-    kept.forEach((child, i) => {
-      child.prev = kept[i - 1] ?? null;
-      child.next = kept[i + 1] ?? null;
-    });
-    parent.children = kept;
+    if (parent) setChildren(parent, parent.children!.filter(child => !doomed.has(child)));
   }
   for (const node of nodes) node.parent = node.prev = node.next = null;
 }
@@ -688,7 +681,7 @@ export class EnhancedContentExtractor {
 
   private parseContent(html: string): string {
     try {
-      const $ = cheerio.load(html);
+      const $ = loadHtml(html);
       
       // 1. Identify the best content area first to reduce noise
       const bestSelector = getBestContentSelector(html);

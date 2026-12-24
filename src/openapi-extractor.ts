@@ -6,7 +6,7 @@
  */
 
 import axios from 'axios';
-import * as cheerio from 'cheerio';
+import { loadHtml } from './html-parse.js';
 import pLimit from 'p-limit';
 import * as yaml from 'js-yaml';
 import { CrawlCache, crawlCache, getCrawlCacheForRoot } from './crawl-cache.js';
@@ -134,7 +134,7 @@ async function discoverOpenAPISpec(
   // Try parsing HTML for OpenAPI links
   if (html) {
     try {
-      const $ = cheerio.load(html);
+      const $ = loadHtml(html);
       
       // Check all link tags for OpenAPI references
       for (const element of $('link').toArray()) {
